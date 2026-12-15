@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voz cercana</title>
+<style>
+body{margin:0 auto;padding:20px;background:#eef3f1;color:#1d2b27;color-scheme:light;font:16px system-ui;max-width:480px}
+h1{color:#0f7a62}
+input,button{box-sizing:border-box;width:100%;font:inherit;padding:12px;margin:6px 0;border-radius:8px;border:1px solid #b9cac4}
+button{background:#0f7a62;color:#fff}
+#st,li{background:#fff;padding:12px;border-radius:8px;margin:6px 0;list-style:none}
+ul{padding:0}
+</style>
+</head>
+<body>
+<h1>Voz cercana</h1>
+<p id="st">Escribí tu Gamertag.</p>
+<input id="name" placeholder="Tu Gamertag exacto">
+<button id="host">Soy el anfitrión</button>
+<input id="code" placeholder="Código del anfitrión" inputmode="numeric">
+<button id="join">Unirme</button>
+<ul id="list"></ul>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $=i=>document.getElementById(i),say=t=>$('st').textContent=t,PRE='vozcercana-';
+let peer,mic,me,pos={};
+const people={},conns=new Set();
+function addAudio(call,name){
+  call.on('stream',s=>{
+    const p=people[call.peer]||(people[call.peer]={audio:new Audio(),li:document.createElement('li')});
+    p.name=name;p.audio.srcObject=s;p.audio.volume=0;p.audio.play().catch(()=>{});
+    $('list').append(p.li);volumes();
+  });
+  call.on('close',()=>{people[call.peer]?.li.remove();delete people[call.peer]});
+}
+function volumes(){
+  const a=pos[me.toLowerCase()];
+  for(const p of Object.values(people)){
+    const b=pos[p.name.toLowerCase()];
+    let v=0,text='sin posición';
+    if(a&&b){
+      if(a.dim!==b.dim)text='en otra dimensión';
+      else{const d=Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);v=Math.min(1,Math.max(0,(32-d)/28));text=Math.round(d)+' bloques'}
+    }
+    p.audio.volume=v;p.li.textContent=p.name+': '+text;
+  }
+}
+async function start(id){
+  me=$('name').value.trim();
+  if(!me)return say('Falta tu Gamertag.'),false;
+  try{mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}
+  catch(e){return say('No se pudo usar el micrófono. Abrí la página con https y aceptá el permiso.'),false}
+  $('host').disabled=$('join').disabled=true;
+  peer=id?new Peer(id):new Peer();
+  peer.on('error',e=>say('Error: '+e.type+'. Recargá la página.'));
+  peer.on('call',c=>{c.answer(mic);addAudio(c,String(c.metadata?.name||'?'))});
+  await new Promise(ok=>peer.on('open',ok));
+  return true;
+}
+$('host').onclick=async()=>{
+  const code=String(Math.floor(100000+Math.random()*900000));
+  if(!await start(PRE+code))return;
+  const members={[peer.id]:me};
+  peer.on('connection',c=>{
+    c.on('data',m=>{
+      if(m.t!=='hi')return;
+      c.send({t:'roster',members:{...members}});
+      members[c.peer]=String(m.name);conns.add(c);
+    });
+    c.on('close',()=>{conns.delete(c);delete members[c.peer]});
+  });
+  const link=()=>{
+    const ws=new WebSocket('ws://localhost:3000');
+    ws.onopen=()=>say('Código: '+code+'. Servidor conectado.');
+    ws.onmessage=e=>{pos=JSON.parse(e.data);conns.forEach(c=>c.send({t:'pos',pos}));volumes()};
+    ws.onclose=()=>{say('Código: '+code+'. Buscando el servidor de Termux...');setTimeout(link,2000)};
+  };
+  link();
+};
+$('join').onclick=async()=>{
+  const code=$('code').value.trim();
+  if(!code)return say('Falta el código.');
+  if(!await start())return;
+  say('Conectando...');
+  const c=peer.connect(PRE+code);
+  c.on('open',()=>c.send({t:'hi',name:me}));
+  c.on('data',m=>{
+    if(m.t==='pos'){pos=m.pos;volumes()}
+    else if(m.t==='roster'){
+      for(const[id,name]of Object.entries(m.members))addAudio(peer.call(id,mic,{metadata:{name:me}}),name);
+      say('Conectado.');
+    }
+  });
+  c.on('close',()=>say('El anfitrión se desconectó.'));
+};
+</script>
+</body>
+</html>
